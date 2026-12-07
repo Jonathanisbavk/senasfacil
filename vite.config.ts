@@ -12,4 +12,6 @@ export default defineConfig({
     // nitro/vite builds from this
     server: { entry: "server" },
   },
+  // On Vercel, emit the Build Output API (.vercel/output) instead of the Cloudflare default.
+  ...(process.env["VERCEL"] ? { nitro: { preset: "vercel" } } : {}),
 });

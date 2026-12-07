@@ -1,148 +1,309 @@
-import { useState } from 'react';
-import { createFileRoute } from '@tanstack/react-router';
-import {
-  ArrowRight, Eraser, Hand, Heart, Info, Keyboard, LifeBuoy, Mic, ShieldCheck, Sparkles,
-} from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { TextInput } from '@/components/signs/TextInput';
-import { VoiceInput } from '@/components/signs/VoiceInput';
-import { SignSequencePlayer } from '@/components/signs/SignSequencePlayer';
-import { SequenceTimeline } from '@/components/signs/SequenceTimeline';
-import { useSignPlayback } from '@/hooks/useSignPlayback';
-import { suggestedExpressions, type SignEntry } from '@/lib/signs/signDictionary';
-import { textToSignSequence, type TranslationResult } from '@/lib/signs/translationService';
+import { useCallback, useEffect, useRef, useState } from "react";
+import { createFileRoute } from "@tanstack/react-router";
+import { BookOpen, Eraser, Hand, Info, Keyboard, Mic } from "lucide-react";
+import { TextInput } from "@/components/signs/TextInput";
+import { VoiceInput } from "@/components/signs/VoiceInput";
+import { SignSequencePlayer } from "@/components/signs/SignSequencePlayer";
+import { AlphabetGrid } from "@/components/signs/AlphabetGrid";
+import { HelpPopover } from "@/components/signs/HelpPopover";
+import { useSignPlayback } from "@/hooks/useSignPlayback";
+import { ALPHABET_LETTERS, ALPHABET_TITLE, type SignEntry } from "@/lib/signs/signDictionary";
+import { textToSignSequence, type TranslationResult } from "@/lib/signs/translationService";
 
 const EMPTY_SEQUENCE: SignEntry[] = [];
+const EXAMPLES = ["Hola", "Gracias", "Me llamo Ana", "Perú"];
+const TITLE = "SeñasFácil: tu mensaje en Lengua de Señas Peruana";
+const DESCRIPTION =
+  "Escribe o dicta en español y míralo deletreado, letra por letra, con el alfabeto manual de la Lengua de Señas Peruana (LSP).";
 
-export const Route = createFileRoute('/')({
-  head: () => ({ meta: [
-    { title: 'SeñasFácil · Comunica sin barreras' },
-    { name: 'description', content: 'Escribe o habla en español y visualiza tus mensajes con recursos de Lengua de Señas Peruana. Deletreo automático con el alfabeto manual LSP.' },
-    { property: 'og:title', content: 'SeñasFácil · Comunica sin barreras' },
-    { property: 'og:description', content: 'Transforma texto y voz en una experiencia visual de señas en Lengua de Señas Peruana.' },
-    { property: 'og:type', content: 'website' },
-    { name: 'twitter:card', content: 'summary_large_image' },
-  ] }),
+export const Route = createFileRoute("/")({
+  head: () => ({
+    meta: [
+      { title: TITLE },
+      { name: "description", content: DESCRIPTION },
+      { property: "og:title", content: TITLE },
+      { property: "og:description", content: DESCRIPTION },
+      { property: "og:type", content: "website" },
+      { property: "og:locale", content: "es_PE" },
+      { name: "twitter:card", content: "summary" },
+    ],
+  }),
   component: Index,
 });
 
-function Index() {
-  const [mode, setMode] = useState<'text' | 'voice'>('text');
-  const [text, setText] = useState('');
-  const [result, setResult] = useState<TranslationResult | null>(null);
-  const [autoPlay, setAutoPlay] = useState(false);
-  const [helpOpen, setHelpOpen] = useState(false);
-  const playback = useSignPlayback(result?.sequence ?? EMPTY_SEQUENCE, autoPlay);
+interface Request {
+  result: TranslationResult;
+  autoPlay: boolean;
+  startIndex: number;
+}
 
-  function translate(value: string, play = true) {
+const prefersReducedMotion = () =>
+  typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+function Index() {
+  const [mode, setMode] = useState<"text" | "voice">("text");
+  const [text, setText] = useState("");
+  const [request, setRequest] = useState<Request | null>(null);
+  const [presenting, setPresenting] = useState(false);
+  const outputRef = useRef<HTMLElement>(null);
+  const result = request?.result ?? null;
+  const playback = useSignPlayback(
+    result?.sequence ?? EMPTY_SEQUENCE,
+    request?.autoPlay ?? false,
+    request?.startIndex ?? 0,
+  );
+
+  const revealOutput = useCallback(() => {
+    // On one-column layouts the player sits below the form: bring it into view.
+    if (!window.matchMedia("(max-width: 1023px)").matches) return;
+    requestAnimationFrame(() =>
+      outputRef.current?.scrollIntoView({
+        behavior: prefersReducedMotion() ? "auto" : "smooth",
+        block: "start",
+      }),
+    );
+  }, []);
+
+  function translate(value: string) {
     if (!value.trim()) return;
-    setAutoPlay(play);
-    setResult(textToSignSequence(value));
+    setRequest({ result: textToSignSequence(value), autoPlay: true, startIndex: 0 });
+    revealOutput();
   }
+
+  function openLetter(letter: string) {
+    const all = textToSignSequence(ALPHABET_LETTERS.join(""));
+    setRequest({
+      result: { ...all, original: ALPHABET_TITLE },
+      autoPlay: false,
+      startIndex: Math.max(0, ALPHABET_LETTERS.indexOf(letter)),
+    });
+    setPresenting(true);
+  }
+
   function clear() {
-    setText('');
-    setResult(null);
-    setAutoPlay(false);
+    setText("");
+    setRequest(null);
+    setPresenting(false);
+    document.getElementById("message")?.focus();
   }
+
+  // Presentation mode: lock page scroll while the stage covers the screen.
+  useEffect(() => {
+    if (!presenting) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = previous;
+    };
+  }, [presenting]);
+
+  // Player shortcuts, ignored while typing in a field.
+  const { total, isPlaying, play, pause, next, previous, restart } = playback;
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('textarea, input, select, [contenteditable="true"]')) return;
+      if (event.key === "Escape" && presenting) {
+        setPresenting(false);
+        return;
+      }
+      if (!total) return;
+      switch (event.key) {
+        case " ":
+          if (target?.closest("button, a")) return;
+          event.preventDefault();
+          if (isPlaying) pause();
+          else play();
+          break;
+        case "ArrowRight":
+          event.preventDefault();
+          next();
+          break;
+        case "ArrowLeft":
+          event.preventDefault();
+          previous();
+          break;
+        case "Home":
+          event.preventDefault();
+          restart();
+          break;
+        case "f":
+        case "F":
+          setPresenting((value) => !value);
+          break;
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [total, isPlaying, play, pause, next, previous, restart, presenting]);
+
   return (
     <>
-      <header className="app-header">
-        <div className="header-inner">
-          <div className="brand">
-            <div className="brand-mark"><Hand size={22} strokeWidth={1.8} aria-hidden="true" /></div>
-            <span>Señas<span>Fácil</span></span>
-          </div>
-          <div className="header-actions">
-            <div className="language-badge">
-              <span className="status-dot" aria-hidden="true" />
-              <span className="long-name">Lengua de Señas Peruana</span>
-              <span>LSP · Perú</span>
-            </div>
-            <Button variant="outline" size="sm" aria-expanded={helpOpen} aria-controls="help-panel" onClick={() => setHelpOpen(open => !open)}>
-              <LifeBuoy /> Ayuda
-            </Button>
-          </div>
-          {helpOpen && (
-            <div className="help-panel" id="help-panel" role="dialog" aria-label="Ayuda de SeñasFácil">
-              <h3>Cómo usar SeñasFácil</h3>
-              <ul>
-                <li>Escribe o dicta tu mensaje y pulsa «Convertir a señas».</li>
-                <li>El reproductor muestra los recursos disponibles uno por uno; puedes pausar, avanzar, reiniciar o cambiar la velocidad.</li>
-                <li>Si no hay una seña verificada para una palabra, se deletrea con el alfabeto manual LSP.</li>
-                <li>No almacenamos audio; el reconocimiento de voz usa tu navegador.</li>
-              </ul>
-            </div>
-          )}
+      <a className="skip-link" href="#message">
+        Ir al traductor
+      </a>
+      <header className="site-header">
+        <div className="shell header-row">
+          <a className="brand" href="/" aria-label="SeñasFácil, inicio">
+            <span className="brand-mark">
+              <Hand size={20} strokeWidth={2} aria-hidden="true" />
+            </span>
+            SeñasFácil
+          </a>
+          <nav className="header-nav" aria-label="Principal">
+            <a className="nav-link" href="#alfabeto" aria-label="Alfabeto LSP">
+              <BookOpen aria-hidden="true" />
+              <span className="nav-text">Alfabeto</span>
+            </a>
+            <HelpPopover />
+          </nav>
         </div>
       </header>
 
-      <main className="app-main">
-        <div className="introduction">
-          <span className="eyebrow"><Sparkles size={12} aria-hidden="true" /> PALABRAS QUE CONECTAN</span>
-          <h1>Comunica sin barreras</h1>
-          <p>Escribe o habla y visualiza tus mensajes mediante recursos de lengua de señas.</p>
-        </div>
+      <main className="shell">
+        <section className="hero" aria-labelledby="hero-title">
+          <h1 id="hero-title">Tu mensaje, letra por letra, en Lengua de Señas Peruana.</h1>
+          <p className="lede">
+            Escribe o dicta en español y SeñasFácil lo muestra con el{" "}
+            <strong>alfabeto manual LSP</strong>. Úsalo para deletrear un nombre, practicar el
+            alfabeto o apoyarte al conversar con una persona sorda.
+          </p>
+        </section>
 
-        <div className="workspace">
-          <section className="panel input-panel" aria-label="Tu mensaje">
-            <div className="panel-head">
-              <h2 className="section-heading"><Hand /> Tu mensaje</h2>
+        <div className="translator" id="traductor">
+          <section className="pane pane-input" aria-labelledby="input-title">
+            <div className="pane-head">
+              <h2 className="pane-title" id="input-title">
+                Español
+              </h2>
+              <div
+                className="mode-switch"
+                role="group"
+                aria-label="Cómo quieres ingresar el mensaje"
+              >
+                <button
+                  type="button"
+                  className="mode-option"
+                  aria-pressed={mode === "text"}
+                  onClick={() => setMode("text")}
+                >
+                  <Keyboard aria-hidden="true" />
+                  Escribir
+                </button>
+                <button
+                  type="button"
+                  className="mode-option"
+                  aria-pressed={mode === "voice"}
+                  onClick={() => setMode("voice")}
+                >
+                  <Mic aria-hidden="true" />
+                  Dictar
+                </button>
+              </div>
             </div>
-            <p className="section-description">Cada mensaje es una oportunidad para conectar.</p>
-            <div className="mode-tabs" role="group" aria-label="Modo de entrada">
-              <Button variant={mode === 'text' ? 'selectedMode' : 'mode'} aria-pressed={mode === 'text'} onClick={() => setMode('text')}><Keyboard />Escribir</Button>
-              <Button variant={mode === 'voice' ? 'selectedMode' : 'mode'} aria-pressed={mode === 'voice'} onClick={() => setMode('voice')}><Mic />Hablar</Button>
+
+            {mode === "voice" && (
+              <VoiceInput
+                onText={setText}
+                onComplete={(value) => {
+                  setText(value);
+                  translate(value);
+                }}
+              />
+            )}
+            <TextInput text={text} onChange={setText} onSubmit={() => translate(text)} />
+
+            <div className="actions">
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={!text.trim()}
+                onClick={() => translate(text)}
+              >
+                <Hand aria-hidden="true" />
+                Mostrar en señas<kbd aria-hidden="true">Ctrl Enter</kbd>
+              </button>
+              <button
+                type="button"
+                className="btn-quiet"
+                disabled={!text && !result}
+                onClick={clear}
+              >
+                <Eraser aria-hidden="true" />
+                Borrar
+              </button>
             </div>
-            {mode === 'voice' && <VoiceInput onText={setText} onComplete={value => { setText(value); translate(value); }} />}
-            <TextInput text={text} onChange={setText} />
-            <div className="action-row">
-              <Button size="lg" disabled={!text.trim()} onClick={() => translate(text)}>
-                <span>Convertir a señas</span><ArrowRight />
-              </Button>
-              <Button variant="outline" size="lg" className="outline-clean" disabled={!text.trim() && !result} onClick={clear}>
-                <Eraser />Limpiar
-              </Button>
-            </div>
+
             <div className="examples">
-              <p className="examples-label">Prueba con</p>
-              <div className="example-list">
-                {suggestedExpressions.map(expression => (
-                  <Button key={expression} variant="example" size="sm" onClick={() => { setText(expression); translate(expression); }}>{expression}</Button>
+              <p className="examples-label" id="examples-label">
+                Prueba con
+              </p>
+              <div className="example-list" role="group" aria-labelledby="examples-label">
+                {EXAMPLES.map((example) => (
+                  <button
+                    key={example}
+                    type="button"
+                    className="chip"
+                    onClick={() => {
+                      setText(example);
+                      translate(example);
+                    }}
+                  >
+                    {example}
+                  </button>
                 ))}
               </div>
             </div>
-            <div className="catalog-notice">
-              <ShieldCheck size={16} aria-hidden="true" />
-              <span>Incluye las 24 letras estáticas del alfabeto manual LSP (sin J, Ñ ni Z, que requieren movimiento).<br />Las palabras sin seña verificada se deletrean.</span>
-            </div>
+
+            <p className="input-note">
+              <Info aria-hidden="true" />
+              <span>
+                Hay imagen para 24 letras. La J, la Ñ y la Z se hacen con movimiento: por ahora se
+                indican, pero no se muestran.
+              </span>
+            </p>
           </section>
 
           <SignSequencePlayer
+            ref={outputRef}
             playback={playback}
             result={result}
-            onClear={clear}
-            canClear={Boolean(text || result)}
+            presenting={presenting}
+            onTogglePresenting={() => setPresenting((value) => !value)}
           />
         </div>
 
-        {playback.total > 0 && (
-          <div className="timeline-section">
-            <SequenceTimeline sequence={playback.sequence} index={playback.index} onSelect={playback.selectIndex} />
-          </div>
-        )}
+        <AlphabetGrid onOpen={openLetter} />
 
-        <aside className="page-note">
-          <Info size={17} aria-hidden="true" />
+        <section className="about" aria-labelledby="about-title">
+          <h2 id="about-title">La LSP es una lengua propia, no español con las manos.</h2>
           <div>
-            <strong>Una lengua propia, no una traducción palabra por palabra.</strong><br />
-            La LSP tiene gramática propia. Esta versión usa deletreo manual LSP cuando no hay seña verificada;
-            el deletreo no sustituye una traducción lingüística completa a LSP.
+            <p>
+              La Lengua de Señas Peruana tiene su propia gramática y su propio vocabulario. El
+              deletreo manual se usa sobre todo para nombres, lugares y palabras sin seña:{" "}
+              <strong>no reemplaza a una persona intérprete</strong>.
+            </p>
+            <p>
+              SeñasFácil solo muestra señas verificadas y con licencia abierta. Cuando no existe una
+              seña verificada para una palabra, la deletrea.
+            </p>
           </div>
-        </aside>
+        </section>
 
-        <footer className="app-footer">
-          <div className="footer-left"><Heart size={13} aria-hidden="true" /><span>Menos barreras. Más conexión.</span></div>
-          <span>Alfabeto LSP: <a className="underline" href="https://github.com/Expo99/Static-Hand-Gestures-of-the-Peruvian-Sign-Language-Alphabet" target="_blank" rel="noreferrer">Expo99</a> · CC BY-SA 4.0 · Sin guardar audio</span>
+        <footer className="site-footer">
+          <span>SeñasFácil funciona en tu navegador: no guarda tus mensajes ni tu voz.</span>
+          <span>
+            Alfabeto LSP de{" "}
+            <a
+              href="https://github.com/Expo99/Static-Hand-Gestures-of-the-Peruvian-Sign-Language-Alphabet"
+              target="_blank"
+              rel="noreferrer"
+            >
+              Expo99
+            </a>
+            , licencia CC BY-SA 4.0.
+          </span>
         </footer>
       </main>
     </>

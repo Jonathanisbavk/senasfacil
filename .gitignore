@@ -34,3 +34,4 @@ dist-ssr
 # local
 .claude/dev.log
 .vercel
+.claude/
