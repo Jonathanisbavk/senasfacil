@@ -1,5 +1,9 @@
 # SeñasFácil
 
+**En vivo:** https://senasfacil.vercel.app
+
+![SeñasFácil en escritorio](docs/capturas/escritorio.jpg)
+
 Escribe o dicta en español y míralo deletreado, letra por letra, con el alfabeto manual de la **Lengua de Señas Peruana (LSP)**.
 
 - Traductor en dos paneles: mensaje en español a la izquierda, escenario de señas a la derecha.
@@ -7,6 +11,8 @@ Escribe o dicta en español y míralo deletreado, letra por letra, con el alfabe
 - Modo **pantalla completa** para mostrarle las señas a otra persona.
 - Alfabeto manual LSP para practicar (24 letras con imagen; J, Ñ y Z requieren movimiento).
 - Dictado por voz con el reconocimiento del navegador (`es-PE`). No se guarda audio ni texto.
+
+<p><img src="docs/capturas/movil.jpg" alt="SeñasFácil en móvil" width="260"> <img src="docs/capturas/pantalla-completa.jpg" alt="Modo pantalla completa" width="520"></p>
 
 ## Atajos de teclado
 
